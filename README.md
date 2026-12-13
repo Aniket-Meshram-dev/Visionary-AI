@@ -120,6 +120,7 @@ https://github.com/user-attachments/assets/99130bc6-1123-431f-a0e2-73ce7a57565d
 - [Security & Access Control](#️-security--access-control)
 - [Challenges Faced & Engineering Learnings](#-challenges-faced--engineering-learnings)
 - [Future Improvements & Roadmap](#-future-improvements--roadmap)
+- [Technical Documentation Suite](#-technical-documentation-suite)
 - [Author & Contact](#-author--contact)
 - [License](#-license)
 
@@ -772,6 +773,23 @@ Supporting Stripe (USD, cents) and Razorpay (INR, paise) meant two different web
 - [ ] 🎙️ Voice-to-voice AI interview simulator
 - [ ] 🧠 `pgvector`-powered RAG knowledge base for private document chat
 - [ ] 🎨 More resume canvas themes, fonts, and color palettes
+
+---
+
+## 📚 Technical Documentation Suite
+
+Full architecture, design, security, API, and interview-prep documentation is available in [`docs/`](./docs):
+
+| Document | PDF | Description |
+|---|---|---|
+| [PRD](./docs/PRD.md) | [PRD.pdf](./docs/pdf/PRD.pdf) | Product Requirements, personas, feature matrix & Free vs. Pro tier rules |
+| [HLD](./docs/HLD.md) | [HLD.pdf](./docs/pdf/HLD.pdf) | High-Level System Architecture, AI fallback pipelines & ADR trade-offs |
+| [LLD](./docs/LLD.md) | [LLD.pdf](./docs/pdf/LLD.pdf) | Layered backend/frontend design, Mermaid sequence diagrams & error conventions |
+| [ERD](./docs/ERD.md) | [ERD.pdf](./docs/pdf/ERD.pdf) | Database Entity-Relationship diagram, `creations` RLS & scaling notes |
+| [OpenAPI 3.0 Spec](./docs/openapi.yaml) | [openapi.pdf](./docs/pdf/openapi.pdf) | Complete 60-operation Swagger/OpenAPI 3.0.3 API specification |
+| [Security Architecture](./docs/SECURITY.md) | [SECURITY.pdf](./docs/pdf/SECURITY.pdf) | Auth/RBAC, IDOR, SSRF, webhook HMAC & hardening recommendations |
+| [Test Cases](./docs/TEST_CASES.md) | [TEST_CASES.pdf](./docs/pdf/TEST_CASES.pdf) | 24-case functional, streaming, resilience & security verification matrix |
+| [Interview Cheatsheet](./docs/INTERVIEW_CHEATSHEET.md) | [INTERVIEW_CHEATSHEET.pdf](./docs/pdf/INTERVIEW_CHEATSHEET.pdf) | 30s pitch, 2-min walkthrough & top 15 system design Q&A |
 
 ---
 

@@ -1,0 +1,1471 @@
+openapi: 3.0.3
+info:
+  title: Visionary.ai API Engine
+  version: 1.0.0
+  description: |
+    Full-stack AI creative, summarization, code synthesis, photo cleanup, ATS resume engineering,
+    dual-currency billing (Stripe USD / Razorpay INR), and admin moderation API.
+servers:
+  - url: http://localhost:3000
+    description: Local Development Server
+  - url: https://your-backend-app.onrender.com
+    description: Production Render API
+tags:
+  - name: System
+    description: Health and service status endpoints
+  - name: AI Text & Code
+    description: Synchronous and SSE streaming article, summary, mindmap, Q&A, TTS, and code endpoints
+  - name: AI Visuals
+    description: Image generation, prompt enhancement, background removal, and generative object removal
+  - name: AI Resume & Career
+    description: Pro ATS resume auditor, bullet optimizer, cover letter generator, and Resume Builder Studio
+  - name: User & Community
+    description: Profile management, user creations, community feed, likes, and promo upgrades
+  - name: Payments
+    description: Stripe (USD) and Razorpay (INR) checkout, verification, and webhook handlers
+  - name: Admin
+    description: Single-admin gated control center endpoints
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Supabase Auth JWT access token
+    StripeSignature:
+      type: apiKey
+      in: header
+      name: stripe-signature
+    RazorpaySignature:
+      type: apiKey
+      in: header
+      name: x-razorpay-signature
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        retryAfterSeconds:
+          type: integer
+          description: Returned on HTTP 429 rate limit responses
+    Creation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        prompt:
+          type: string
+        content:
+          type: string
+        type:
+          type: string
+          enum: [article, summary, quick-code, image, resume-review, resume-builder]
+        publish:
+          type: boolean
+        likes:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+    ResumeRecord:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        title:
+          type: string
+        target_role:
+          type: string
+        target_company:
+          type: string
+        job_description:
+          type: string
+        jd_analysis:
+          type: object
+          additionalProperties: true
+        resume_data:
+          type: object
+          additionalProperties: true
+        ats_score:
+          type: integer
+        ats_breakdown:
+          type: object
+          additionalProperties: true
+        template_id:
+          type: string
+        is_one_page:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+paths:
+  /:
+    get:
+      tags: [System]
+      summary: Root API status banner
+      responses:
+        '200':
+          description: API online status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  message: { type: string }
+                  health: { type: string }
+                  version: { type: string }
+
+  /health:
+    get:
+      tags: [System]
+      summary: Render health check endpoint
+      responses:
+        '200':
+          description: Service health telemetry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  timestamp: { type: string, format: date-time }
+                  uptime: { type: integer }
+                  service: { type: string }
+
+  /api/ai/tts-stream:
+    get:
+      tags: [AI Text & Code]
+      summary: Stream text-to-speech MP3 audio (query params)
+      parameters:
+        - in: query
+          name: text
+          required: true
+          schema: { type: string }
+        - in: query
+          name: lang
+          schema: { type: string, example: en }
+      responses:
+        '200':
+          description: Audio MPEG stream
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing text parameter
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: TTS upstream failure
+    post:
+      tags: [AI Text & Code]
+      summary: Stream text-to-speech MP3 audio (JSON body)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+                lang: { type: string }
+      responses:
+        '200':
+          description: Audio MPEG stream
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing text parameter
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: TTS upstream failure
+
+  /api/ai/extract-document-content:
+    post:
+      tags: [AI Text & Code]
+      summary: Extract text from uploaded PDF, TXT, MD, CSV, or JSON file
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Extracted document text and word count
+        '400':
+          description: Missing, unsupported, or unreadable file
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Extraction failed
+
+  /api/ai/generate-article:
+    post:
+      tags: [AI Text & Code]
+      summary: Synchronously generate a full article (consumes 1 free credit)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string }
+                length: { type: integer, default: 800 }
+      responses:
+        '200':
+          description: Generated article content (or success=false if quota reached)
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/generate-outline:
+    post:
+      tags: [AI Text & Code]
+      summary: Stage 1 structured article outline generator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topic]
+              properties:
+                topic: { type: string }
+                tone: { type: string, default: Professional }
+                length: { type: integer, default: 1200 }
+      responses:
+        '200':
+          description: Structured outline JSON
+        '400':
+          description: Missing topic
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Outline generation failed
+
+  /api/ai/generate-article-cover:
+    post:
+      tags: [AI Visuals]
+      summary: Generate 16:9 editorial cover image for an article
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                topic: { type: string }
+                style: { type: string, default: Cinematic Film }
+      responses:
+        '200':
+          description: Cover image URL and metadata
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Cover generation failed
+
+  /api/ai/repurpose-article:
+    post:
+      tags: [AI Text & Code]
+      summary: Repurpose article into Twitter thread, LinkedIn post, and newsletter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string }
+                title: { type: string }
+      responses:
+        '200':
+          description: Repurposed multi-channel assets
+        '400':
+          description: Article content is required
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Repurposing failed
+
+  /api/ai/copilot-rewrite:
+    post:
+      tags: [AI Text & Code]
+      summary: Inline AI editor rewrite (shorten, analogy, persuasive, hindi, expand, custom)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [selectedText, action]
+              properties:
+                selectedText: { type: string }
+                action: { type: string, example: shorten }
+                context: { type: string }
+      responses:
+        '200':
+          description: Rewritten text replacement
+        '400':
+          description: Selected text is required
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Rewrite failed
+
+  /api/ai/extract-source-content:
+    post:
+      tags: [AI Text & Code]
+      summary: Ingest article text from YouTube transcript or SSRF-checked web URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+      responses:
+        '200':
+          description: Extracted web or YouTube content
+        '400':
+          description: Invalid URL, SSRF-blocked host, or unreadable content
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Extraction failed
+
+  /api/ai/generate-summary-mindmap:
+    post:
+      tags: [AI Text & Code]
+      summary: Convert summary text into Mermaid.js graph TD diagram code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [summary]
+              properties:
+                summary: { type: string }
+                title: { type: string }
+      responses:
+        '200':
+          description: Mermaid.js flowchart code
+        '400':
+          description: Summary text is required
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Mindmap generation failed
+
+  /api/ai/chat-summary:
+    post:
+      tags: [AI Text & Code]
+      summary: Grounded Q&A chat against summarized document context
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                summary: { type: string }
+                sourceContent: { type: string }
+                message: { type: string }
+                history:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      sender: { type: string }
+                      text: { type: string }
+      responses:
+        '200':
+          description: Grounded reply
+        '400':
+          description: Question message is required
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Chat failed
+
+  /api/ai/summarize-article:
+    post:
+      tags: [AI Text & Code]
+      summary: Synchronously summarize text by target reduction percentage
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, reduce_percent]
+              properties:
+                text: { type: string }
+                reduce_percent: { type: integer, minimum: 1, maximum: 99 }
+      responses:
+        '200':
+          description: Generated summary
+        '400':
+          description: Missing parameters or invalid reduce_percent
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Internal server error
+
+  /api/ai/generate-quick-code:
+    post:
+      tags: [AI Text & Code]
+      summary: Synchronously generate code snippet with Big-O annotations
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt, language]
+              properties:
+                prompt: { type: string }
+                language: { type: string }
+                maxTokens: { type: integer, default: 500 }
+      responses:
+        '200':
+          description: Generated code snippet
+        '400':
+          description: Missing prompt or language
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Generation failed
+
+  /api/ai/stream-article:
+    post:
+      tags: [AI Text & Code]
+      summary: Stream article generation via Server-Sent Events (SSE)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string }
+                length: { type: integer }
+                outline:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      title: { type: string }
+                      keyPoints:
+                        type: array
+                        items: { type: string }
+      responses:
+        '200':
+          description: SSE stream emitting data JSON chunks and data [DONE]
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400':
+          description: Prompt is required
+        '401':
+          description: Unauthorized
+        '403':
+          description: Free quota limit reached
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/stream-summary:
+    post:
+      tags: [AI Text & Code]
+      summary: Stream text summary via Server-Sent Events (SSE)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, reduce_percent]
+              properties:
+                text: { type: string }
+                reduce_percent: { type: integer, minimum: 1, maximum: 99 }
+      responses:
+        '200':
+          description: SSE stream emitting summary chunks
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400':
+          description: Invalid parameters
+        '401':
+          description: Unauthorized
+        '403':
+          description: Free quota limit reached
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/stream-quick-code:
+    post:
+      tags: [AI Text & Code]
+      summary: Stream code generation via Server-Sent Events (SSE)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt, language]
+              properties:
+                prompt: { type: string }
+                language: { type: string }
+                maxTokens: { type: integer, default: 1200 }
+      responses:
+        '200':
+          description: SSE stream emitting code chunks
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400':
+          description: Missing prompt or language
+        '401':
+          description: Unauthorized
+        '403':
+          description: Free quota limit reached
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/generate-image:
+    post:
+      tags: [AI Visuals]
+      summary: Generate AI image via Pollinations gateway and store on Cloudinary
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string }
+                style: { type: string, default: Photorealistic }
+                aspectRatio: { type: string, enum: ['1:1', '16:9', '9:16'], default: '1:1' }
+                publish: { type: boolean, default: false }
+                negativePrompt: { type: string }
+                image: { type: string, format: binary }
+      responses:
+        '200':
+          description: Cloudinary secure_url and enriched prompt
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/enhance-image-prompt:
+    post:
+      tags: [AI Visuals]
+      summary: Enrich short visual prompt into detailed style-aware prompt
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string }
+                style: { type: string, default: Photorealistic }
+      responses:
+        '200':
+          description: Enhanced prompt
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/remove-image-background:
+    post:
+      tags: [AI Visuals]
+      summary: Remove image background via Cloudinary AI transformation
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        '200':
+          description: Transparent-background Cloudinary URL
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/remove-image-object:
+    post:
+      tags: [AI Visuals]
+      summary: Remove named object from uploaded image using Cloudinary generative remove
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image, object]
+              properties:
+                image: { type: string, format: binary }
+                object: { type: string }
+      responses:
+        '200':
+          description: Transformed Cloudinary URL
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/resume-review:
+    post:
+      tags: [AI Resume & Career]
+      summary: Pro ATS resume audit (PDF/DOCX/TXT upload or raw text, max 5MB)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                resume: { type: string, format: binary }
+                resume_text: { type: string }
+                target_role: { type: string }
+                job_description: { type: string }
+      responses:
+        '200':
+          description: Dynamic ATS scores, keywords, and markdown evaluation
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/generate-cover-letter:
+    post:
+      tags: [AI Resume & Career]
+      summary: Pro tailored cover letter generator
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_role: { type: string }
+                company_name: { type: string }
+                resume_summary: { type: string }
+                job_description: { type: string }
+      responses:
+        '200':
+          description: Generated cover letter
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Generation failed
+
+  /api/ai/optimize-resume-bullet:
+    post:
+      tags: [AI Resume & Career]
+      summary: Pro Google XYZ formula bullet point optimizer
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bullet_point]
+              properties:
+                bullet_point: { type: string }
+                target_role: { type: string }
+      responses:
+        '200':
+          description: Three XYZ bullet variations and critique
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Optimization failed
+
+  /api/ai/execute-code:
+    post:
+      tags: [AI Text & Code]
+      summary: Simulated multi-language code compiler & runtime output analyzer
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, language]
+              properties:
+                code: { type: string }
+                language: { type: string }
+                stdin: { type: string }
+      responses:
+        '200':
+          description: Simulated stdout, stderr, exitCode, executionTimeMs, and command
+        '400':
+          description: Code and language required
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Simulation failed
+
+  /api/ai/resume-builder/parse:
+    post:
+      tags: [AI Resume & Career]
+      summary: Parse uploaded resume file (PDF/DOCX/TXT/MD) into structured JSON
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [resume]
+              properties:
+                resume: { type: string, format: binary }
+      responses:
+        '200':
+          description: Normalized structured resume JSON
+        '400':
+          description: Unsupported or unreadable resume file
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Parse error
+
+  /api/ai/resume-builder/analyze-jd:
+    post:
+      tags: [AI Resume & Career]
+      summary: Extract keywords, hard/soft skills, and focus areas from Job Description
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [job_description]
+              properties:
+                job_description: { type: string }
+                target_role: { type: string }
+                target_company: { type: string }
+      responses:
+        '200':
+          description: Structured JD analysis
+        '400':
+          description: Job description too short
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Analysis failed
+
+  /api/ai/resume-builder/smart-followup:
+    post:
+      tags: [AI Resume & Career]
+      summary: Generate 2-3 probing technical interview questions for a resume entry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                section_type: { type: string }
+                entry_data: { type: object, additionalProperties: true }
+                target_role: { type: string }
+                job_description: { type: string }
+                jd_keywords:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: Array of follow-up questions
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Generation failed
+
+  /api/ai/resume-builder/synthesize:
+    post:
+      tags: [AI Resume & Career]
+      summary: Synthesize ATS-tailored resume JSON and score breakdown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                resume_data: { type: object, additionalProperties: true }
+                target_role: { type: string }
+                target_company: { type: string }
+                job_description: { type: string }
+                jd_analysis: { type: object, additionalProperties: true }
+                template_id: { type: string }
+      responses:
+        '200':
+          description: Synthesized resume, resumeId, and ATS metrics
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Synthesis failed
+
+  /api/ai/resume-builder/improve-section:
+    post:
+      tags: [AI Resume & Career]
+      summary: Improve a specific resume section or bullet point
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                section_type: { type: string }
+                text: { type: string }
+                instruction: { type: string }
+                target_role: { type: string }
+      responses:
+        '200':
+          description: Improved text and variations
+        '400':
+          description: Text to improve is required
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Improvement failed
+
+  /api/ai/resume-builder/list:
+    get:
+      tags: [AI Resume & Career]
+      summary: List saved resumes for authenticated user
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of saved ResumeRecord items
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/resume-builder/{id}:
+    get:
+      tags: [AI Resume & Career]
+      summary: Get single saved resume by ID (owner scoped)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Resume details
+        '401':
+          description: Unauthorized
+        '404':
+          description: Resume not found
+        '429':
+          description: AI rate limit exceeded
+    delete:
+      tags: [AI Resume & Career]
+      summary: Delete saved resume by ID (owner scoped)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Resume deleted
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/resume-builder/save:
+    post:
+      tags: [AI Resume & Career]
+      summary: Save or update resume version
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeRecord'
+      responses:
+        '200':
+          description: Saved ResumeRecord
+        '401':
+          description: Unauthorized
+        '429':
+          description: AI rate limit exceeded
+
+  /api/ai/resume-builder/auto-fix-audit:
+    post:
+      tags: [AI Resume & Career]
+      summary: Auto-repair resume from audit findings and raw resume text
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resume_text]
+              properties:
+                resume_text: { type: string }
+                audit_report: { type: string }
+                target_role: { type: string }
+                target_company: { type: string }
+                job_description: { type: string }
+                seniority: { type: string }
+      responses:
+        '200':
+          description: Repaired resume JSON and boosted ATS scores
+        '400':
+          description: Resume text required
+        '429':
+          description: AI rate limit exceeded
+        '500':
+          description: Auto-repair failed
+
+  /api/user/platform-stats:
+    get:
+      tags: [User & Community]
+      summary: Public aggregate platform metrics (users, creations, images, words)
+      responses:
+        '200':
+          description: Platform stats summary
+        '500':
+          description: Failed to compute stats
+
+  /api/user/get-user-creations:
+    get:
+      tags: [User & Community]
+      summary: Fetch creations owned by authenticated user
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User creations array
+        '401':
+          description: Unauthorized
+
+  /api/user/get-published-creations:
+    get:
+      tags: [User & Community]
+      summary: Fetch public community feed creations (publish=true)
+      responses:
+        '200':
+          description: Published creations array
+
+  /api/user/get-creation/{id}:
+    get:
+      tags: [User & Community]
+      summary: Fetch single creation by ID for public deep-link share page
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Creation object
+        '404':
+          description: Creation not found
+
+  /api/user/toggle-like-creation:
+    post:
+      tags: [User & Community]
+      summary: Like or unlike a creation
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+      responses:
+        '200':
+          description: Updated likes array
+        '401':
+          description: Unauthorized
+
+  /api/user/delete-creation/{id}:
+    delete:
+      tags: [User & Community]
+      summary: Delete a creation (strict ownership verification)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Creation deleted
+        '401':
+          description: Unauthorized
+        '403':
+          description: Access Denied (not owner)
+        '404':
+          description: Creation not found
+
+  /api/user/profile:
+    get:
+      tags: [User & Community]
+      summary: Get authenticated user's profile, plan, and usage count
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User profile object
+        '401':
+          description: Unauthorized
+
+  /api/user/update-profile:
+    post:
+      tags: [User & Community]
+      summary: Update profile details, preferences, and optional Cloudinary avatar
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                fullName: { type: string }
+                headline: { type: string }
+                bio: { type: string }
+                preferences: { type: string, description: JSON stringified preferences }
+                avatar: { type: string, format: binary }
+      responses:
+        '200':
+          description: Updated user profile
+        '401':
+          description: Unauthorized
+        '404':
+          description: User not found
+        '500':
+          description: Update failed
+
+  /api/user/update-preferences:
+    post:
+      tags: [User & Community]
+      summary: Update user default workspace preferences
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [preferences]
+              properties:
+                preferences: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: Updated preferences
+        '400':
+          description: Preferences payload required
+        '401':
+          description: Unauthorized
+
+  /api/user/upgrade-plan:
+    post:
+      tags: [User & Community]
+      summary: Downgrade to free or upgrade to premium via admin or VIP promo code
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plan: { type: string, enum: [free, premium], default: premium }
+                promoCode: { type: string }
+      responses:
+        '200':
+          description: Plan updated
+        '401':
+          description: Unauthorized
+        '403':
+          description: Payment verification or valid VIP promo code required
+
+  /api/payment/config:
+    get:
+      tags: [Payments]
+      summary: Public payment gateway availability and publishable keys
+      responses:
+        '200':
+          description: Stripe and Razorpay configuration status
+
+  /api/payment/stripe/create-session:
+    post:
+      tags: [Payments]
+      summary: Create Stripe Checkout Session (USD)
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                billingCycle: { type: string, enum: [monthly, annual], default: monthly }
+      responses:
+        '200':
+          description: Checkout session URL and ID
+        '401':
+          description: Unauthorized
+        '503':
+          description: Stripe not configured
+
+  /api/payment/stripe/verify-payment:
+    post:
+      tags: [Payments]
+      summary: Verify Stripe session status and upgrade user to Pro
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              properties:
+                sessionId: { type: string }
+      responses:
+        '200':
+          description: Plan upgraded
+        '400':
+          description: Missing sessionId or unpaid session
+        '403':
+          description: User mismatch on payment session
+        '503':
+          description: Stripe not configured
+
+  /api/payment/stripe/webhook:
+    post:
+      tags: [Payments]
+      summary: Asynchronous Stripe webhook receiver
+      security:
+        - StripeSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Webhook acknowledged
+        '400':
+          description: Signature verification failed
+        '503':
+          description: Stripe not initialized
+
+  /api/payment/razorpay/create-order:
+    post:
+      tags: [Payments]
+      summary: Create Razorpay order (INR)
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                billingCycle: { type: string, enum: [monthly, annual], default: monthly }
+      responses:
+        '200':
+          description: Razorpay order payload and keyId
+        '401':
+          description: Unauthorized
+        '503':
+          description: Razorpay not configured
+
+  /api/payment/razorpay/verify-payment:
+    post:
+      tags: [Payments]
+      summary: Verify Razorpay HMAC-SHA256 payment signature and upgrade to Pro
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [razorpay_order_id, razorpay_payment_id, razorpay_signature]
+              properties:
+                razorpay_order_id: { type: string }
+                razorpay_payment_id: { type: string }
+                razorpay_signature: { type: string }
+      responses:
+        '200':
+          description: Plan upgraded
+        '400':
+          description: Missing parameters or invalid signature
+        '401':
+          description: Unauthorized
+
+  /api/payment/razorpay/webhook:
+    post:
+      tags: [Payments]
+      summary: Asynchronous Razorpay webhook receiver
+      security:
+        - RazorpaySignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Webhook processed
+        '400':
+          description: Missing or invalid x-razorpay-signature
+
+  /api/admin/status:
+    get:
+      tags: [Admin]
+      summary: Confirm admin identity
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Admin verified
+        '401':
+          description: Missing or invalid token
+        '403':
+          description: Not an authorized admin
+        '429':
+          description: Admin rate limit exceeded
+
+  /api/admin/overview:
+    get:
+      tags: [Admin]
+      summary: Platform KPI metrics, MRR, AI token/image telemetry, and health checks
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Overview statistics object
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+        '429':
+          description: Admin rate limit exceeded
+
+  /api/admin/users:
+    get:
+      tags: [Admin]
+      summary: Paginated user directory with optional search filter
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: page
+          schema: { type: integer, default: 1 }
+        - in: query
+          name: perPage
+          schema: { type: integer, default: 50 }
+      responses:
+        '200':
+          description: Filtered user list
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+
+  /api/admin/update-user-plan:
+    post:
+      tags: [Admin]
+      summary: Manually override user plan or free_usage credits
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetUserId]
+              properties:
+                targetUserId: { type: string }
+                plan: { type: string, enum: [free, premium] }
+                freeUsage: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: User updated
+        '400':
+          description: Target user ID required
+        '404':
+          description: User not found
+
+  /api/admin/creations:
+    get:
+      tags: [Admin]
+      summary: List all creations for moderation with type/publish/search filters
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: type
+          schema: { type: string }
+        - in: query
+          name: publish
+          schema: { type: string, enum: [all, 'true', 'false'] }
+        - in: query
+          name: search
+          schema: { type: string }
+      responses:
+        '200':
+          description: Filtered creations list
+
+  /api/admin/toggle-publish:
+    post:
+      tags: [Admin]
+      summary: Toggle creation publish visibility on Community Feed
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [creationId]
+              properties:
+                creationId: { type: string }
+      responses:
+        '200':
+          description: Publish state toggled
+        '400':
+          description: Creation ID required
+
+  /api/admin/delete-creation/{creationId}:
+    delete:
+      tags: [Admin]
+      summary: Permanently delete any creation as administrator
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: creationId
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Creation deleted
+        '400':
+          description: Creation ID required
